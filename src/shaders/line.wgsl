@@ -229,7 +229,9 @@ fn fsMain(in : VSOut) -> @location(0) vec4<f32> {
   // Distance from the nominal edge = edgeDist - AA_PADDING (negative means inside).
   // Actually, remap: the nominal line occupies [AA_PADDING, AA_PADDING + widthDevice].
   let nominalDist = min(in.acrossDevice - AA_PADDING, (AA_PADDING + in.widthDevice) - in.acrossDevice);
-  let paddingCoverage = smoothstep(0.0, aa, nominalDist);
+  // Straddle the nominal edge, so the line is as wide as asked: fading from
+  // the edge inward drew it about aa narrower.
+  let paddingCoverage = smoothstep(-0.5 * aa, 0.5 * aa, nominalDist);
 
   // Combine: paddingCoverage handles the SDF fade, edgeCoverage handles the outer trim.
   // For thin lines (< 1 device px), paddingCoverage alone provides the desired fade.
