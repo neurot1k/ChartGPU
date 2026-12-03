@@ -224,12 +224,13 @@ fn fsMain(in : VSOut) -> @location(0) vec4<f32> {
   let aa = max(fwidth(in.acrossDevice), 1e-3) * 1.25;
   let edgeCoverage = smoothstep(0.0, aa, edgeDist);
 
-  // Also fade out in the AA_PADDING region (beyond the nominal half-width).
-  // The padding zone is [0, AA_PADDING] at each edge.
-  // Distance from the nominal edge = edgeDist - AA_PADDING (negative means inside).
-  // Actually, remap: the nominal line occupies [AA_PADDING, AA_PADDING + widthDevice].
+  // Fade across each nominal edge. The nominal stroke spans
+  // [AA_PADDING, AA_PADDING + widthDevice] across the quad, and nominalDist is
+  // the distance inside its nearer edge (negative in the padding). The ramp is
+  // centred on the edge, half inside and half out, so the drawn width matches
+  // widthDevice.
   let nominalDist = min(in.acrossDevice - AA_PADDING, (AA_PADDING + in.widthDevice) - in.acrossDevice);
-  let paddingCoverage = smoothstep(0.0, aa, nominalDist);
+  let paddingCoverage = smoothstep(-0.5 * aa, 0.5 * aa, nominalDist);
 
   // Combine: paddingCoverage handles the SDF fade, edgeCoverage handles the outer trim.
   // For thin lines (< 1 device px), paddingCoverage alone provides the desired fade.
