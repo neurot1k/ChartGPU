@@ -7,6 +7,7 @@ import { parseCssColorToRgba01 } from '../utils/colors';
 import { createRenderPipeline, createUniformBuffer, writeUniformBuffer } from './rendererUtils';
 import { getPointCount, getX, getY } from '../data/cartesianData';
 import { bucketStackedXKey } from '../utils/barStackKey';
+import { computeBarClusterSlots, normalizeBarGroupId } from '../utils/barClusters';
 import type { PipelineCache } from '../core/PipelineCache';
 
 export interface BarRenderer {
@@ -93,11 +94,7 @@ const parsePercent = (value: string): number | null => {
   return Number.isFinite(p) ? p : null;
 };
 
-const normalizeStackId = (stack: unknown): string => {
-  if (typeof stack !== 'string') return '';
-  const trimmed = stack.trim();
-  return trimmed.length > 0 ? trimmed : '';
-};
+const normalizeStackId = normalizeBarGroupId;
 
 const computePlotSizeCssPx = (
   gridArea: GridArea
@@ -151,6 +148,7 @@ type GeometryCacheKey = {
   readonly dataLengths: readonly number[];
   readonly colors: readonly string[];
   readonly stacks: readonly string[];
+  readonly overlaps: readonly string[];
   readonly barWidth: number | string | undefined;
   readonly barGap: number | undefined;
   readonly barCategoryGap: number | undefined;
@@ -537,6 +535,7 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
       if (getPointCount(s.data) !== cache.dataLengths[i]) return false;
       if (s.color !== cache.colors[i]) return false;
       if (normalizeStackId(s.stack) !== cache.stacks[i]) return false;
+      if (normalizeBarGroupId(s.overlap) !== cache.overlaps[i]) return false;
     }
     return true;
   };
@@ -583,28 +582,11 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
     // so clip-space series order matches the pre-domain-pack layout.
     const xDir = ax < 0 ? -1 : 1;
 
-    // Cluster slots (O(series)):
-    // - Each unique non-empty stackId gets a single cluster slot.
-    // - Each unstacked series gets its own cluster slot.
-    const stackIdToClusterIndex = new Map<string, number>();
-    const clusterIndexBySeries: number[] = new Array(seriesConfigs.length);
-    let clusterCount = 0;
-    for (let i = 0; i < seriesConfigs.length; i++) {
-      const stackId = normalizeStackId(seriesConfigs[i].stack);
-      if (stackId !== '') {
-        const existing = stackIdToClusterIndex.get(stackId);
-        if (existing !== undefined) {
-          clusterIndexBySeries[i] = existing;
-        } else {
-          const idx = clusterCount++;
-          stackIdToClusterIndex.set(stackId, idx);
-          clusterIndexBySeries[i] = idx;
-        }
-      } else {
-        clusterIndexBySeries[i] = clusterCount++;
-      }
-    }
-    clusterCount = Math.max(1, clusterCount);
+    // Cluster slots (O(series)): one per stack id, one per overlap id, one per
+    // other series. Shared with hit-testing (utils/barClusters).
+    const clusterSlots = computeBarClusterSlots(seriesConfigs);
+    const clusterIndexBySeries = clusterSlots.clusterIndexBySeries;
+    const clusterCount = clusterSlots.clusterCount;
 
     const layout = computeSharedBarLayout(seriesConfigs);
     // Axis-aware baseline; require a finite mapped clip value (pathological scales).
@@ -724,6 +706,14 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
     const dataLengths: number[] = new Array(seriesConfigs.length);
     const colors: string[] = new Array(seriesConfigs.length);
     const stacks: string[] = new Array(seriesConfigs.length);
+    const overlaps: string[] = new Array(seriesConfigs.length);
+
+    // Overlapping bars are packed after the loop, sorted so that at each x the
+    // tallest is drawn first and every bar's end shows (instances draw in
+    // buffer order). Per overlap id: each bar's x key, size and instance floats.
+    type OverlapBar = { xKey: number; size: number; seriesIndex: number; floats: readonly number[] };
+    const overlapBarsById = new Map<string, OverlapBar[]>();
+    let overlapFloats = 0;
 
     for (let seriesIndex = 0; seriesIndex < seriesConfigs.length; seriesIndex++) {
       const series = seriesConfigs[seriesIndex];
@@ -731,8 +721,19 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
       dataRefs[seriesIndex] = data;
       dataLengths[seriesIndex] = seriesPointCounts[seriesIndex]!;
       colors[seriesIndex] = series.color;
-      const stackId = normalizeStackId(series.stack);
+      const stackId = clusterSlots.stackIdBySeries[seriesIndex] ?? '';
       stacks[seriesIndex] = stackId;
+      const overlapId = clusterSlots.overlapIdBySeries[seriesIndex] ?? '';
+      overlaps[seriesIndex] = normalizeBarGroupId(series.overlap);
+      let overlapBars: OverlapBar[] | undefined;
+      if (overlapId !== '') {
+        overlapBars = overlapBarsById.get(overlapId);
+        if (!overlapBars) {
+          overlapBars = [];
+          overlapBarsById.set(overlapId, overlapBars);
+        }
+      }
+      let seriesOverlapFloats = 0;
 
       const [r, g, b, a] = parseSeriesColorToRgba01(series.color);
       const clusterIndex = clusterIndexBySeries[seriesIndex] ?? 0;
@@ -748,6 +749,8 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
 
       for (let i = 0; i < count; i += densityStride) {
         if (outFloats >= seriesMaxOutFloats) break;
+        if (overlapBars && (seriesOverlapFloats >= perSeriesCap * INSTANCE_STRIDE_FLOATS ||
+            outFloats + overlapFloats >= maxOutFloats)) break;
 
         const x = getX(data, i);
         const y = getY(data, i);
@@ -797,6 +800,18 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
           heightDomain = y - baselineDomain;
         }
 
+        if (overlapBars) {
+          overlapBars.push({
+            xKey: bucketStackedXKey(0, 0, x, categoryStep),
+            size: Math.abs(heightDomain),
+            seriesIndex,
+            floats: [left, baseDomain, packBarWidthDomain, heightDomain, r, g, b, a],
+          });
+          seriesOverlapFloats += INSTANCE_STRIDE_FLOATS;
+          overlapFloats += INSTANCE_STRIDE_FLOATS;
+          continue;
+        }
+
         f32[outFloats + 0] = left;
         f32[outFloats + 1] = baseDomain;
         f32[outFloats + 2] = packBarWidthDomain;
@@ -805,6 +820,17 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
         f32[outFloats + 5] = g;
         f32[outFloats + 6] = b;
         f32[outFloats + 7] = a;
+        outFloats += INSTANCE_STRIDE_FLOATS;
+      }
+    }
+
+    // Overlapping bars: by x, then the tallest first (drawn behind), then in
+    // series order (the later in front on equal heights).
+    for (const bars of overlapBarsById.values()) {
+      bars.sort((p, q) => p.xKey - q.xKey || q.size - p.size || p.seriesIndex - q.seriesIndex);
+      for (const bar of bars) {
+        if (outFloats >= maxOutFloats) break;
+        for (let k = 0; k < INSTANCE_STRIDE_FLOATS; k++) f32[outFloats + k] = bar.floats[k] ?? 0;
         outFloats += INSTANCE_STRIDE_FLOATS;
       }
     }
@@ -856,6 +882,7 @@ export function createBarRenderer(device: GPUDevice, options?: BarRendererOption
       dataLengths,
       colors,
       stacks,
+      overlaps,
       barWidth: layout.barWidth,
       barGap: layout.barGap,
       barCategoryGap: layout.barCategoryGap,
