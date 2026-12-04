@@ -603,3 +603,56 @@ describe('createBarRenderer geometry cache', () => {
     renderer.dispose();
   });
 });
+
+describe('createBarRenderer overlap groups', () => {
+  /** Each packed instance: [left, base, width, height] (colour dropped). */
+  function instances(floats: Float32Array): number[][] {
+    const out: number[][] = [];
+    for (let i = 0; i < floats.length; i += 8) out.push(Array.from(floats.subarray(i, i + 4)));
+    return out;
+  }
+
+  it('draws overlapping bars whole from the baseline in one slot, the tallest first at each x', () => {
+    const device = createMockDevice();
+    const writeBuffer = device.queue.writeBuffer as ReturnType<typeof vi.fn>;
+    const renderer = createBarRenderer(device);
+    const ga = gridArea();
+    const clip = plotClipFor(ga);
+    const xScale = createLinearScale().domain(0, 1).range(clip.left, clip.right);
+    const yScale = createLinearScale().domain(0, 40).range(clip.bottom, clip.top);
+    // At x=0 the first series is shorter; at x=1 it is taller.
+    const wind = barConfig([[0, 10], [1, 30]] as DataPoint[], { overlap: 'w', color: '#00f' });
+    const gust = barConfig([[0, 20], [1, 5]] as DataPoint[], { overlap: 'w', color: '#f00' });
+
+    renderer.prepare([wind, gust], xScale, yScale, ga);
+    const bars = instances(lastInstanceFloats(writeBuffer));
+    expect(bars).toHaveLength(4);
+    // Whole bars (not stacked segments): every base is the baseline.
+    expect(bars.every(([, base]) => base === 0)).toBe(true);
+    // One slot: both series' bars at an x share their left edge.
+    expect(bars[0]![0]).toBeCloseTo(bars[1]![0]!);
+    expect(bars.map(([, , , height]) => height)).toEqual([20, 10, 30, 5]);
+    renderer.dispose();
+  });
+
+  it('rebuilds when a series joins or leaves an overlap group', () => {
+    const device = createMockDevice();
+    const writeBuffer = device.queue.writeBuffer as ReturnType<typeof vi.fn>;
+    const renderer = createBarRenderer(device);
+    const ga = gridArea();
+    const clip = plotClipFor(ga);
+    const xScale = createLinearScale().domain(0, 1).range(clip.left, clip.right);
+    const yScale = createLinearScale().domain(0, 40).range(clip.bottom, clip.top);
+    const a: DataPoint[] = [[0, 10], [1, 30]];
+    const b: DataPoint[] = [[0, 20], [1, 5]];
+
+    renderer.prepare([barConfig(a), barConfig(b)], xScale, yScale, ga);
+    const sideBySide = instances(lastInstanceFloats(writeBuffer));
+    renderer.prepare([barConfig(a, { overlap: 'o' }), barConfig(b, { overlap: 'o' })], xScale, yScale, ga);
+    expect(writeBuffer).toHaveBeenCalledTimes(2);
+    const overlapped = instances(lastInstanceFloats(writeBuffer));
+    // Overlapping bars are twice as wide as two side by side, less the gap.
+    expect(overlapped[0]![2]).toBeGreaterThan(sideBySide[0]![2]! * 1.9);
+    renderer.dispose();
+  });
+});

@@ -879,3 +879,43 @@ describe('findNearestPoint', () => {
     });
   });
 });
+
+describe('findNearestPoint overlapping bars', () => {
+  const bar = (data: DataPoint[], overlap: string) =>
+    ({
+      type: 'bar',
+      data,
+      rawData: data,
+      color: '#00f',
+      visible: true,
+      sampling: 'none',
+      samplingThreshold: 5000,
+      yAxis: 'y',
+      overlap,
+    }) as unknown as ResolvedSeriesConfig;
+
+  it('hits the bar in front: the shortest under the cursor', () => {
+    // At x=0 the second series is taller (drawn behind); at x=1 the first is.
+    // A zero at x=2: bar hit-testing infers the plot's bottom (and so the
+    // baseline) from the lowest bar drawn.
+    const series = [bar([[0, 10], [1, 30], [2, 0]], 'w'), bar([[0, 20], [1, 5]], 'w')];
+    const xScale = createLinearScale().domain(-0.5, 2.5).range(0, 400);
+    const yScale = createLinearScale().domain(0, 40).range(400, 0);
+
+    // Low on the bars at x=0: inside both; the shorter (series 0) is in front.
+    expect(findNearestPoint(series, xScale.scale(0), yScale.scale(5), xScale, yScale)).toMatchObject({
+      seriesIndex: 0,
+      dataIndex: 0,
+    });
+    // Above the shorter, below the taller: only the taller.
+    expect(findNearestPoint(series, xScale.scale(0), yScale.scale(15), xScale, yScale)).toMatchObject({
+      seriesIndex: 1,
+      dataIndex: 0,
+    });
+    // At x=1 the second series is the shorter, in front.
+    expect(findNearestPoint(series, xScale.scale(1), yScale.scale(2), xScale, yScale)).toMatchObject({
+      seriesIndex: 1,
+      dataIndex: 1,
+    });
+  });
+});
