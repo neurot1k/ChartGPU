@@ -1,0 +1,79 @@
+name: Zero-day build
+
+# Every push to zero-day (main with the fork's fix and feature branches
+# merged) is built, tested and published as a prerelease, tagged
+# zero-day-<commit>, with the packed library attached as chartgpu.tgz.
+# Each build keeps its own URL, so an app that depends on one stays on it
+# until it chooses to move:
+#   https://github.com/<owner>/ChartGPU/releases/download/zero-day-<commit>/chartgpu.tgz
+
+on:
+  push:
+    branches: [zero-day]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zero-day-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run unit tests
+        run: bunx vitest run
+
+      - name: Build library
+        run: bun run build
+
+      - name: Pack
+        id: pack
+        run: |
+          commit=$(git rev-parse --short=7 HEAD)
+          base=$(jq -r .version package.json)
+          version="${base}-zero-day.$(date -u +%Y%m%d).${commit}"
+          jq --arg v "$version" '.version = $v' package.json > package.json.tmp && mv package.json.tmp package.json
+          # Built above; don't let prepublishOnly-style scripts build again.
+          npm pack --ignore-scripts
+          mv ./*.tgz chartgpu.tgz
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: zero-day-${{ steps.pack.outputs.commit }}
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already published"; exit 0
+          fi
+          {
+            echo "ChartGPU $VERSION, built from zero-day at ${GITHUB_SHA}."
+            echo
+            echo "Branches merged since main:"
+            git log --merges --format='- %s' "origin/main..HEAD"
+            echo
+            echo "Install: \`https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/chartgpu.tgz\`"
+          } > notes.md
+          gh release create "$TAG" chartgpu.tgz --target "$GITHUB_SHA" --prerelease \
+            --title "zero-day $VERSION" --notes-file notes.md
