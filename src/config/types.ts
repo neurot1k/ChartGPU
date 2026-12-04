@@ -469,6 +469,13 @@ export interface BarSeriesConfig extends SeriesConfigBase {
   readonly barCategoryGap?: number;
   /** Stack group id. Bars with the same id may be stacked. */
   readonly stack?: string;
+  /**
+   * Overlap group id. Bars of series sharing a non-empty id take one cluster slot
+   * and are drawn over one another, each whole from the baseline (unlike `stack`,
+   * which adds them up). At each x the tallest is drawn first, so every bar's end
+   * shows: a shorter bar in front of a taller one. Ignored when `stack` is set.
+   */
+  readonly overlap?: string;
   readonly itemStyle?: BarItemStyleConfig;
 }
 

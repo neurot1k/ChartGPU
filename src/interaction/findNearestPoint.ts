@@ -1,3 +1,4 @@
+import { computeBarClusterSlots, type BarClusterSlots } from '../utils/barClusters';
 import type {
   BandSeriesData,
   DataPoint,
@@ -156,45 +157,8 @@ const getScatterRadiusCssPx = (seriesCfg: ResolvedScatterSeriesConfig, p: DataPo
 // Note: we intentionally do NOT compute “nearest bar by distance”.
 // Bars are only considered a match when the cursor is inside their rect bounds.
 
-export type BarClusterSlots = Readonly<{
-  clusterIndexBySeries: ReadonlyArray<number>;
-  clusterCount: number;
-  stackIdBySeries: ReadonlyArray<string>;
-}>;
-
-export function computeBarClusterSlots(seriesConfigs: ReadonlyArray<ResolvedBarSeriesConfig>): BarClusterSlots {
-  // Cluster slots (mirrors `createBarRenderer.ts`):
-  // - Each unique non-empty stackId gets a single cluster slot.
-  // - Each unstacked series gets its own cluster slot.
-  const stackIdToClusterIndex = new Map<string, number>();
-  const clusterIndexBySeries: number[] = new Array(seriesConfigs.length);
-  const stackIdBySeries: string[] = new Array(seriesConfigs.length);
-
-  let clusterCount = 0;
-  for (let i = 0; i < seriesConfigs.length; i++) {
-    const stackId = normalizeStackId(seriesConfigs[i].stack);
-    stackIdBySeries[i] = stackId;
-
-    if (stackId !== '') {
-      const existing = stackIdToClusterIndex.get(stackId);
-      if (existing !== undefined) {
-        clusterIndexBySeries[i] = existing;
-      } else {
-        const idx = clusterCount++;
-        stackIdToClusterIndex.set(stackId, idx);
-        clusterIndexBySeries[i] = idx;
-      }
-    } else {
-      clusterIndexBySeries[i] = clusterCount++;
-    }
-  }
-
-  return {
-    clusterIndexBySeries,
-    clusterCount: Math.max(1, clusterCount),
-    stackIdBySeries,
-  };
-}
+export type { BarClusterSlots } from '../utils/barClusters';
+export { computeBarClusterSlots } from '../utils/barClusters';
 
 export function computeBarCategoryStep(seriesConfigs: ReadonlyArray<ResolvedBarSeriesConfig>): number {
   const xs: number[] = [];
@@ -555,6 +519,8 @@ export function findNearestPoint(
         readonly seriesIndex: number;
         readonly dataIndex: number;
         readonly top: number;
+        readonly height: number;
+        readonly overlapId: string;
       } | null = null;
 
       for (let b = 0; b < barSeriesConfigs.length; b++) {
@@ -566,6 +532,7 @@ export function findNearestPoint(
         const n = getPointCount(data);
         const clusterIndex = clusterSlots.clusterIndexBySeries[b] ?? 0;
         const stackId = clusterSlots.stackIdBySeries[b] ?? '';
+        const overlapId = clusterSlots.overlapIdBySeries[b] ?? '';
 
         for (let i = 0; i < n; i++) {
           const xDomain = getX(data, i);
@@ -622,16 +589,25 @@ export function findNearestPoint(
 
           if (!isPointInBar(x, y, bounds)) continue;
 
+          const height = bounds.bottom - bounds.top;
+          // Overlapping bars: the one in front is the shortest (the tallest is
+          // drawn first), and on equal heights the later series.
+          const sameOverlap = bestBarHit !== null && overlapId !== '' && overlapId === bestBarHit.overlapId;
           const isBetter =
             bestBarHit === null ||
-            bounds.top < bestBarHit.top ||
-            (bounds.top === bestBarHit.top && originalSeriesIndex > bestBarHit.seriesIndex);
+            (sameOverlap
+              ? height < bestBarHit.height ||
+                (height === bestBarHit.height && originalSeriesIndex > bestBarHit.seriesIndex)
+              : bounds.top < bestBarHit.top ||
+                (bounds.top === bestBarHit.top && originalSeriesIndex > bestBarHit.seriesIndex));
 
           if (isBetter) {
             bestBarHit = {
               seriesIndex: originalSeriesIndex,
               dataIndex: i,
               top: bounds.top,
+              height,
+              overlapId,
             };
           }
         }
