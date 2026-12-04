@@ -64,7 +64,8 @@ struct VSOut {
   @location(4) @interpolate(flat) color : vec4<f32>,
 
   // Axis-aligned quad anti-aliasing (device pixels).
-  // acrossDevice ranges [0..widthDevice] across the stroke thickness.
+  // acrossDevice ranges [-AA_PAD..widthDevice + AA_PAD] across the stroke; the
+  // nominal stroke is [0..widthDevice].
   @location(5) acrossDevice : f32,
   @location(6) @interpolate(flat) widthDevice : f32,
 };
@@ -82,6 +83,9 @@ fn quadUv(vid : u32) -> vec2<f32> {
   }
 }
 
+// Padding (device px) around the quad for edge anti-aliasing; at least 0.5 * aa.
+const AA_PAD : f32 = 1.0;
+
 @vertex
 fn vsMain(in : VSIn, @builtin(vertex_index) vid : u32) -> VSOut {
   let uv = quadUv(vid);
@@ -96,6 +100,9 @@ fn vsMain(in : VSIn, @builtin(vertex_index) vid : u32) -> VSOut {
   let posCss = in.axisPos.y;
   let widthCss = max(0.0, in.widthDashCount.x);
   let widthDevice = max(1.0, widthCss * dpr);
+  // The quad reaches AA_PAD past each edge, so the fragment stage can fade
+  // across the edge rather than only inside it.
+  let quadDevice = widthDevice + 2.0 * AA_PAD;
 
   var xDevice : f32;
   var yDevice : f32;
@@ -105,19 +112,19 @@ fn vsMain(in : VSIn, @builtin(vertex_index) vid : u32) -> VSOut {
   if (axis < 0.5) {
     // Vertical line at x = posCss (canvas-local CSS px), spanning plot height.
     let centerX = posCss * dpr;
-    let startX = centerX - 0.5 * widthDevice;
-    xDevice = startX + uv.x * widthDevice;
+    let startX = centerX - 0.5 * widthDevice - AA_PAD;
+    xDevice = startX + uv.x * quadDevice;
     yDevice = u.plotOrigin.y + uv.y * u.plotSize.y;
     alongCss = (uv.y * u.plotSize.y) / dpr;
-    acrossDevice = uv.x * widthDevice;
+    acrossDevice = uv.x * quadDevice - AA_PAD;
   } else {
     // Horizontal line at y = posCss (canvas-local CSS px), spanning plot width.
     let centerY = posCss * dpr;
-    let startY = centerY - 0.5 * widthDevice;
+    let startY = centerY - 0.5 * widthDevice - AA_PAD;
     xDevice = u.plotOrigin.x + uv.x * u.plotSize.x;
-    yDevice = startY + uv.y * widthDevice;
+    yDevice = startY + uv.y * quadDevice;
     alongCss = (uv.x * u.plotSize.x) / dpr;
-    acrossDevice = uv.y * widthDevice;
+    acrossDevice = uv.y * quadDevice - AA_PAD;
   }
 
   let clipX = (xDevice / u.canvasSize.x) * 2.0 - 1.0;
@@ -156,7 +163,11 @@ fn fsMain(in : VSOut) -> @location(0) vec4<f32> {
   // Slightly widen AA to reduce temporal shimmer on moving 1-2px strokes.
   // Keep conservative so lines remain reasonably crisp.
   let aa = max(fwidth(in.acrossDevice), 1e-3) * 1.25;
-  let edgeCoverage = smoothstep(0.0, aa, edgeDist);
+  // Straddle the nominal edge (edgeDist < 0 is outside it, within AA_PAD), so
+  // the stroke is as wide as asked wherever it falls between pixels. Fading
+  // from the edge inward drew it narrower, and as one strong row of pixels or
+  // two faint ones depending on its sub-pixel position.
+  let edgeCoverage = smoothstep(-0.5 * aa, 0.5 * aa, edgeDist);
   var color = in.color;
   color.a = color.a * edgeCoverage;
 
