@@ -72,6 +72,8 @@ const TIME_TICK_STEPS_MS: readonly number[] = [
 const MAX_TIME_X_TICK_COUNT = 9;
 const MIN_TIME_X_TICK_COUNT = 1;
 const MIN_X_LABEL_GAP_CSS_PX = 6;
+/** Relative slack when comparing a ladder step with a visible range's ideal step. */
+const STEP_RANGE_TOLERANCE = 1e-6;
 export const DEFAULT_TICK_COUNT = 5;
 
 /**
@@ -259,6 +261,11 @@ export const formatTimeTickValue = (timestampMs: number, visibleRangeMs: number)
  * Ideal step is `rangeMs / max(1, targetCount - 1)`; returns the smallest ladder
  * step that is ≥ ideal, or the largest ladder step if the range is huge.
  *
+ * A step within {@link STEP_RANGE_TOLERANCE} of the ideal counts as ≥ it. A
+ * visible range of a round span (24 h over 8 intervals is exactly 3 h) comes
+ * from zoom percentages with float error, a hair above or below the span as
+ * the axis pans, and the step would flip between two ladder rungs.
+ *
  * @param rangeMs - Visible domain width in milliseconds
  * @param targetCount - Desired approximate tick count
  * @returns Step size in milliseconds
@@ -268,7 +275,7 @@ const chooseTimeTickStepMs = (rangeMs: number, targetCount: number): number => {
     return TIME_TICK_STEPS_MS[0]!;
   }
   const n = Math.max(1, Math.floor(targetCount) - 1);
-  const ideal = rangeMs / n;
+  const ideal = (rangeMs / n) * (1 - STEP_RANGE_TOLERANCE);
   for (let i = 0; i < TIME_TICK_STEPS_MS.length; i++) {
     const step = TIME_TICK_STEPS_MS[i]!;
     if (step >= ideal) return step;

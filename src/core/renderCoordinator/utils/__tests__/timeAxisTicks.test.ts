@@ -342,4 +342,15 @@ describe('computeAdaptiveTimeXAxisTicks while panning', () => {
       for (const t of ticks) expect(t % step).toBe(0);
     }
   });
+
+  it('keeps the same step for a round span a hair either side of it', () => {
+    // 24 h over 8 intervals is exactly 3 h; a view set by zoom percentages is
+    // off by float error, one way or the other, as it pans.
+    const day = 24 * HOUR;
+    const stepFor = (range: number) => {
+      const ticks = computeTicks(0, range, { measureCtx: null });
+      return ticks.tickValues[1]! - ticks.tickValues[0]!;
+    };
+    expect(stepFor(day * (1 + 1e-12))).toBe(stepFor(day * (1 - 1e-12)));
+  });
 });
