@@ -229,29 +229,44 @@ export const formatTimeTickValue = (timestampMs: number, visibleRangeMs: number)
   const sec = d.getSeconds();
   const ms = d.getMilliseconds();
 
-  if (visibleRangeMs < 2 * MS_PER_SECOND) {
-    return `${pad2(hh)}:${pad2(min)}:${pad2(sec)}.${pad3(ms)}`;
+  switch (timeTickFormatTier(visibleRangeMs)) {
+    case 0:
+      return `${pad2(hh)}:${pad2(min)}:${pad2(sec)}.${pad3(ms)}`;
+    case 1:
+      return `${pad2(hh)}:${pad2(min)}:${pad2(sec)}`;
+    case 2:
+      return `${pad2(hh)}:${pad2(min)}`;
+    case 3:
+      return `${pad2(mm)}/${pad2(dd)} ${pad2(hh)}:${pad2(min)}`;
+    case 4:
+      return `${pad2(mm)}/${pad2(dd)}`;
+    case 5:
+      return `${MONTH_SHORT_EN[d.getMonth()] ?? pad2(mm)} ${pad2(dd)}`;
+    default:
+      return `${yyyy}/${pad2(mm)}`;
   }
+};
+
+/**
+ * Which of {@link formatTimeTickValue}'s tiers a visible range selects, from 0
+ * (milliseconds) to 6 (years). Labels depend on the range only through this, so
+ * it, not the range, says whether their text may have changed: a range from zoom
+ * percentages differs by float error from frame to frame as the axis pans.
+ *
+ * @param visibleRangeMs - Visible range width in milliseconds
+ */
+export const timeTickFormatTier = (visibleRangeMs: number): number => {
+  const range = visibleRangeMs;
+  if (!Number.isFinite(range) || range < 2 * MS_PER_SECOND) return 0;
   // Seconds through ~5 min so dense 30s steps at deep zoom stay unique (#161).
-  if (visibleRangeMs < 5 * MS_PER_MINUTE) {
-    return `${pad2(hh)}:${pad2(min)}:${pad2(sec)}`;
-  }
-  if (visibleRangeMs < MS_PER_DAY) {
-    return `${pad2(hh)}:${pad2(min)}`;
-  }
+  if (range < 5 * MS_PER_MINUTE) return 1;
+  if (range < MS_PER_DAY) return 2;
   // Treat the 7-day boundary as inclusive for the "1–7 days" tier.
-  if (visibleRangeMs <= 7 * MS_PER_DAY) {
-    return `${pad2(mm)}/${pad2(dd)} ${pad2(hh)}:${pad2(min)}`;
-  }
+  if (range <= 7 * MS_PER_DAY) return 3;
   // Keep short calendar dates until the visible range reaches ~3 months.
-  if (visibleRangeMs < 3 * MS_PER_MONTH_APPROX) {
-    return `${pad2(mm)}/${pad2(dd)}`;
-  }
-  if (visibleRangeMs <= MS_PER_YEAR_APPROX) {
-    const mmm = MONTH_SHORT_EN[d.getMonth()] ?? pad2(mm);
-    return `${mmm} ${pad2(dd)}`;
-  }
-  return `${yyyy}/${pad2(mm)}`;
+  if (range < 3 * MS_PER_MONTH_APPROX) return 4;
+  if (range <= MS_PER_YEAR_APPROX) return 5;
+  return 6;
 };
 
 /**

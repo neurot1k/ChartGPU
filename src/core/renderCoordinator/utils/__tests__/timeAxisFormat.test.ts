@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { formatTimeTickValue } from '../timeAxisUtils';
+import { formatTimeTickValue, timeTickFormatTier } from '../timeAxisUtils';
 
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;
@@ -99,5 +99,20 @@ describe('formatTimeTickValue', () => {
   it('treats non-finite or negative visibleRangeMs as 0 (sub-second tier)', () => {
     const p = localParts(TS);
     expect(formatTimeTickValue(TS, NaN)).toBe(hhmmssSSS(p));
+  });
+});
+
+describe('timeTickFormatTier', () => {
+  it('is what formatTimeTickValue formats by, so labels change only when it does', () => {
+    const t = Date.UTC(2026, 4, 13, 11, 49, 30, 250);
+    const ranges = [500, 2_000, 60_000, 300_000, 3_600_000, 86_400_000, 7 * 86_400_000, 30 * 86_400_000, 200 * 86_400_000, 800 * 86_400_000];
+    for (const a of ranges) {
+      for (const b of ranges) {
+        if (timeTickFormatTier(a) === timeTickFormatTier(b)) {
+          expect(formatTimeTickValue(t, a)).toBe(formatTimeTickValue(t, b));
+        }
+      }
+    }
+    expect(timeTickFormatTier(3 * 86_400_000 * (1 + 1e-12))).toBe(timeTickFormatTier(3 * 86_400_000 * (1 - 1e-12)));
   });
 });

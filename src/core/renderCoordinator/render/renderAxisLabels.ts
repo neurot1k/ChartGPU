@@ -149,6 +149,14 @@ export function renderAxisLabels(
     return createTickFormatter(xTickStep);
   })();
 
+  // Labels go on whole device pixels. The GPU draws each tick as a 1 px line in
+  // the pixel its position falls in, and canvas text lands on whole pixels by
+  // its own rounding: unaligned, a label steps a pixel apart from its tick as
+  // the axis pans.
+  const xDpr = (canvas as HTMLCanvasElement).width / canvasCssWidth || 1;
+  const tickPixelCentre = (x: number): number => (Math.floor(x * xDpr) + 0.5) / xDpr;
+  const toDevicePixel = (x: number): number => Math.round(x * xDpr) / xDpr;
+
   const xTickFormatter = currentOptions.xAxis.tickFormatter;
   const xLabels: { text: string; x: number; width: number }[] = [];
   for (const v of xTickValues) {
@@ -160,7 +168,7 @@ export function renderAxisLabels(
           ? formatLogTickValue(v, xLogBase)
           : formatTickValue(xFormatter!, v);
     if (text == null) continue;
-    xLabels.push({ text, x: clipXToCanvasCssPx(xScale.scale(v), canvasCssWidth), width: 0 });
+    xLabels.push({ text, x: tickPixelCentre(clipXToCanvasCssPx(xScale.scale(v), canvasCssWidth)), width: 0 });
   }
 
   const addXLabel = (text: string, x: number, anchor: TextOverlayAnchor): void => {
@@ -179,7 +187,7 @@ export function renderAxisLabels(
     const lefts = placeXTickLabels(xLabels, canvasCssWidth);
     xLabels.forEach((label, i) => {
       const left = lefts[i];
-      if (left != null) addXLabel(label.text, left, 'start');
+      if (left != null) addXLabel(label.text, toDevicePixel(left), 'start');
     });
   } else {
     // Without text widths, anchor by proximity to the plot rails — not by
