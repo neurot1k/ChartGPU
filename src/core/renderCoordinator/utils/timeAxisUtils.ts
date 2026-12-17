@@ -8,7 +8,6 @@
  */
 
 import type { LinearScale } from '../../../utils/scales';
-import type { TextOverlayAnchor } from '../../../components/createTextOverlay';
 import type { PieCenter, PieRadius } from '../../../config/types';
 import { generateLinearTicks as generateLinearTicksCanonical } from '../axis/computeAxisTicks';
 import { clipXToCanvasCssPx } from './axisUtils';
@@ -376,14 +375,19 @@ const generateTimeTicks = (domainMin: number, domainMax: number, targetCount: nu
  * Subsamples a nice tick set by keeping every `stride`-th value (1-based stride).
  * Used when adjacent adaptive targetCounts map to the same ladder step so density
  * can thin step-wise without waiting for the next larger nice step.
+ *
+ * Ticks are kept by their index on the step lattice (`value / step`), not their
+ * position in the array, so a pan keeps the same ticks: counting from the first
+ * visible tick would swap to the other ticks each time one scrolled off an edge.
  */
 const subsampleTicks = (ticks: readonly number[], stride: number): number[] => {
-  if (stride <= 1) return ticks.slice();
-  const out: number[] = [];
-  for (let i = 0; i < ticks.length; i += stride) {
-    out.push(ticks[i]!);
-  }
-  return out;
+  if (stride <= 1 || ticks.length < 2) return ticks.slice();
+  const step = ticks[1]! - ticks[0]!;
+  if (!(step > 0)) return ticks.slice();
+  return ticks.filter((v) => {
+    const index = Math.round(v / step);
+    return ((index % stride) + stride) % stride === 0;
+  });
 };
 
 /**
@@ -446,36 +450,41 @@ export const computeAdaptiveTimeXAxisTicks = (params: {
   // Pre-construct the font part of the cache key to avoid repeated concatenation.
   const cacheKeyPrefix = measureCache ? `${fontSize}px ${fontFamily}@@` : null;
 
-  const labelsFit = (tickValues: readonly number[]): boolean => {
-    let prevRight = Number.NEGATIVE_INFINITY;
-    const n = tickValues.length;
+  const labelWidth = (label: string): number => {
+    if (!cacheKeyPrefix) return measureCtx.measureText(label).width;
+    const key = cacheKeyPrefix + label;
+    const cached = measureCache!.get(key);
+    if (cached != null) return cached;
+    const measured = measureCtx.measureText(label).width;
+    measureCache!.set(key, measured);
+    return measured;
+  };
 
-    for (let i = 0; i < n; i++) {
-      const v = tickValues[i]!;
+  /**
+   * Whether labels centred on these ticks leave room between neighbours.
+   *
+   * The answer must not change as the axis pans, or the tick step would jump
+   * mid-pan. So the labels are tested where they would sit centred, and labels
+   * near the plot edges are left to the renderer, which keeps them in the
+   * canvas and drops one that would then overlap. The ticks one `step` past
+   * each end are measured too, so the widest label of a repeating set
+   * ("6:00", "12:00") counts before it pans into view.
+   */
+  const labelsFit = (tickValues: readonly number[], step: number): boolean => {
+    const n = tickValues.length;
+    const values = n > 0 && step > 0 ? [tickValues[0]! - step, ...tickValues, tickValues[n - 1]! + step] : tickValues;
+    let prevRight = Number.NEGATIVE_INFINITY;
+
+    for (const v of values) {
       const label = tickFormatter ? tickFormatter(v) : formatTimeTickValue(v, visibleRangeMs);
       if (label == null) continue;
 
-      const w = (() => {
-        if (!cacheKeyPrefix) return measureCtx.measureText(label).width;
-        const key = cacheKeyPrefix + label;
-        const cached = measureCache!.get(key);
-        if (cached != null) return cached;
-        const measured = measureCtx.measureText(label).width;
-        measureCache!.set(key, measured);
-        return measured;
-      })();
-      const xClip = xScale.scale(v);
-      const xCss = clipXToCanvasCssPx(xClip, canvasCssWidth);
-
-      const anchor: TextOverlayAnchor = n === 1 ? 'middle' : i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
-
-      const left = anchor === 'start' ? xCss : anchor === 'end' ? xCss - w : xCss - w * 0.5;
-      const right = anchor === 'start' ? xCss + w : anchor === 'end' ? xCss : xCss + w * 0.5;
-
-      if (left < prevRight + MIN_X_LABEL_GAP_CSS_PX) {
+      const w = labelWidth(label);
+      const xCss = clipXToCanvasCssPx(xScale.scale(v), canvasCssWidth);
+      if (xCss - w * 0.5 < prevRight + MIN_X_LABEL_GAP_CSS_PX) {
         return false;
       }
-      prevRight = right;
+      prevRight = xCss + w * 0.5;
     }
     return true;
   };
@@ -493,10 +502,11 @@ export const computeAdaptiveTimeXAxisTicks = (params: {
 
     // Full nice set, then every 2nd / 3rd tick before the next ladder target.
     const maxStride = Math.max(1, baseTicks.length - 1);
+    const baseStep = baseTicks.length >= 2 ? baseTicks[1]! - baseTicks[0]! : 0;
     for (let stride = 1; stride <= maxStride && stride <= 3; stride++) {
       const tickValues = stride === 1 ? baseTicks : subsampleTicks(baseTicks, stride);
       if (tickValues.length === 0) continue;
-      if (labelsFit(tickValues)) {
+      if (labelsFit(tickValues, baseStep * stride)) {
         return { tickCount: tickValues.length, tickValues };
       }
     }

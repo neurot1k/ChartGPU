@@ -4,6 +4,7 @@ import {
   getRightYAxisLabelX,
   getYAxisTitleX,
   getRightYAxisTitleX,
+  placeXTickLabels,
   resolveXTickLabelAnchor,
 } from '../axisLabelHelpers';
 
@@ -44,6 +45,29 @@ describe('axisLabelHelpers (production exports)', () => {
     it('returns middle for non-finite inputs', () => {
       expect(resolveXTickLabelAnchor(NaN, left, right)).toBe('middle');
       expect(resolveXTickLabelAnchor(100, NaN, right)).toBe('middle');
+    });
+  });
+
+  describe('placeXTickLabels', () => {
+    it('centres labels on their ticks', () => {
+      expect(placeXTickLabels([{ x: 200, width: 40 }, { x: 400, width: 60 }], 800, 6)).toEqual([180, 370]);
+    });
+
+    it('lets a label hang past the plot but keeps it inside the canvas', () => {
+      expect(placeXTickLabels([{ x: 10, width: 40 }, { x: 400, width: 40 }, { x: 795, width: 40 }], 800, 6)).toEqual([
+        0, 380, 760,
+      ]);
+    });
+
+    it('moves a label pushed in at an edge no further than the canvas edge as its tick moves', () => {
+      const lefts = [30, 20, 10, 0].map((x) => placeXTickLabels([{ x, width: 40 }], 800, 6)[0]);
+      expect(lefts).toEqual([10, 0, 0, 0]);
+    });
+
+    it('leaves out a pushed-in label that would overlap its neighbour, never a centred one', () => {
+      expect(placeXTickLabels([{ x: 5, width: 40 }, { x: 50, width: 40 }], 800, 6)).toEqual([null, 30]);
+      expect(placeXTickLabels([{ x: 700, width: 40 }, { x: 795, width: 40 }], 800, 6)).toEqual([680, 760]);
+      expect(placeXTickLabels([{ x: 750, width: 40 }, { x: 795, width: 40 }], 800, 6)).toEqual([730, null]);
     });
   });
 });
