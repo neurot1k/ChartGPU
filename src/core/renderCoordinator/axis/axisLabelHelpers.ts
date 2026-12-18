@@ -61,3 +61,39 @@ export function resolveXTickLabelAnchor(
   if (xCss >= right - slack) return 'end';
   return 'middle';
 }
+
+/** Least CSS px between neighbouring X tick labels. */
+const X_TICK_LABEL_GAP_CSS_PX = 6;
+
+/**
+ * Where to put X tick labels so they move smoothly as the axis pans or zooms.
+ *
+ * Each label is centred on its tick, and may hang past the plot into the
+ * grid margin, but is kept inside the canvas: one near a canvas edge stops
+ * there while its tick moves on, rather than switching anchor (a jump of half
+ * its width, as {@link resolveXTickLabelAnchor} gives). A label pushed in like
+ * that is left out if it would overlap a label that is drawn.
+ *
+ * @param labels - Each label's tick position and text width, in canvas CSS px, in tick order
+ * @param canvasCssWidth - Canvas width in CSS px
+ * @param gapCssPx - Least space between neighbouring labels
+ * @returns Each label's left edge in canvas CSS px, or null where it is left out
+ */
+export function placeXTickLabels(
+  labels: readonly { readonly x: number; readonly width: number }[],
+  canvasCssWidth: number,
+  gapCssPx: number = X_TICK_LABEL_GAP_CSS_PX
+): (number | null)[] {
+  const centred = labels.map(({ x, width }) => x - width * 0.5);
+  const lefts = labels.map(({ width }, i) => Math.min(Math.max(centred[i]!, 0), Math.max(0, canvasCssWidth - width)));
+  const pushed = lefts.map((left, i) => left !== centred[i]);
+  const drawn = pushed.map((p) => !p);
+  const overlaps = (i: number, j: number): boolean =>
+    lefts[i]! < lefts[j]! + labels[j]!.width + gapCssPx && lefts[j]! < lefts[i]! + labels[i]!.width + gapCssPx;
+
+  for (let i = 0; i < labels.length; i++) {
+    if (!pushed[i]) continue;
+    drawn[i] = !drawn.some((isDrawn, j) => isDrawn && j !== i && overlaps(i, j));
+  }
+  return lefts.map((left, i) => (drawn[i] ? left : null));
+}

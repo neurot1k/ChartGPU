@@ -184,6 +184,7 @@ import {
   resolvePieCenterPlotCss,
   resolvePieRadiiCss,
   computeAdaptiveTimeXAxisTicks,
+  timeTickFormatTier,
 } from './utils/timeAxisUtils';
 import {
   generateLogTicks,
@@ -4872,7 +4873,7 @@ export function createRenderCoordinator(
       let contentSig = `${plotClipRect.left},${plotClipRect.right},${plotClipRect.top},${plotClipRect.bottom}|`;
       contentSig += `${currentOptions.theme.fontSize}|${currentOptions.theme.textColor}|`;
       contentSig += `${currentOptions.theme.fontFamily ?? ''}|`;
-      contentSig += `epoch:${axisLabelContentEpoch}|xr:${visibleXRangeMs}|xt:${currentOptions.xAxis.type ?? ''}|`;
+      contentSig += `epoch:${axisLabelContentEpoch}|xr:${currentOptions.xAxis.tickFormatter ? '' : timeTickFormatTier(visibleXRangeMs)}|xt:${currentOptions.xAxis.type ?? ''}|`;
       contentSig += `x:${currentOptions.xAxis.name ?? ''}|`;
       contentSig += `th:${tickHash >>> 0}|`;
       for (const yAxisConfig of currentOptions.yAxes) {

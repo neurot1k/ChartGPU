@@ -27,6 +27,7 @@ import {
   getYAxisLabelX,
   getRightYAxisTitleX,
   getYAxisTitleX,
+  placeXTickLabels,
   resolveXTickLabelAnchor,
 } from '../axis/axisLabelHelpers';
 
@@ -148,33 +149,54 @@ export function renderAxisLabels(
     return createTickFormatter(xTickStep);
   })();
 
-  const xTickFormatter = currentOptions.xAxis.tickFormatter;
-  for (let i = 0; i < xTickValues.length; i++) {
-    const v = xTickValues[i]!;
-    const xClip = xScale.scale(v);
-    const xCss = clipXToCanvasCssPx(xClip, canvasCssWidth);
+  // Labels go on whole device pixels. The GPU draws each tick as a 1 px line in
+  // the pixel its position falls in, and canvas text lands on whole pixels by
+  // its own rounding: unaligned, a label steps a pixel apart from its tick as
+  // the axis pans.
+  const xDpr = (canvas as HTMLCanvasElement).width / canvasCssWidth || 1;
+  const tickPixelCentre = (x: number): number => (Math.floor(x * xDpr) + 0.5) / xDpr;
+  const toDevicePixel = (x: number): number => Math.round(x * xDpr) / xDpr;
 
-    // Anchor by proximity to the plot rails — not by first/last index. Nice
-    // majors (streaming value X) sit inset from domain ends; index-based
-    // start/end shifted those labels off the GPU tick / grid line.
-    const anchor: TextOverlayAnchor =
-      xTickValues.length === 1 ? 'middle' : resolveXTickLabelAnchor(xCss, plotLeftCss, plotRightCss);
-    const label = xTickFormatter
+  const xTickFormatter = currentOptions.xAxis.tickFormatter;
+  const xLabels: { text: string; x: number; width: number }[] = [];
+  for (const v of xTickValues) {
+    const text = xTickFormatter
       ? xTickFormatter(v)
       : isTimeXAxis
         ? formatTimeTickValue(v, visibleXRangeMs)
         : isLogXAxis
           ? formatLogTickValue(v, xLogBase)
           : formatTickValue(xFormatter!, v);
-    if (label == null) continue;
+    if (text == null) continue;
+    xLabels.push({ text, x: tickPixelCentre(clipXToCanvasCssPx(xScale.scale(v), canvasCssWidth)), width: 0 });
+  }
 
-    const span = axisLabelOverlay.addLabel(label, offsetX + xCss, offsetY + xLabelY, {
+  const addXLabel = (text: string, x: number, anchor: TextOverlayAnchor): void => {
+    const span = axisLabelOverlay.addLabel(text, offsetX + x, offsetY + xLabelY, {
       fontSize: xFontSize,
       color: currentOptions.theme.textColor,
       fontFamily: currentOptions.theme.fontFamily,
       anchor,
     });
     styleAxisLabelSpan(span, false, currentOptions.theme);
+  };
+
+  const xMeasureCtx = getSharedMeasureCtx(xFontSize, currentOptions.theme.fontFamily);
+  if (xMeasureCtx) {
+    for (const label of xLabels) label.width = xMeasureCtx.measureText(label.text).width;
+    const lefts = placeXTickLabels(xLabels, canvasCssWidth);
+    xLabels.forEach((label, i) => {
+      const left = lefts[i];
+      if (left != null) addXLabel(label.text, toDevicePixel(left), 'start');
+    });
+  } else {
+    // Without text widths, anchor by proximity to the plot rails — not by
+    // first/last index: nice majors (streaming value X) sit inset from domain
+    // ends, and index-based start/end shifted those labels off their ticks.
+    for (const label of xLabels) {
+      const anchor = xTickValues.length === 1 ? 'middle' : resolveXTickLabelAnchor(label.x, plotLeftCss, plotRightCss);
+      addXLabel(label.text, label.x, anchor);
+    }
   }
 
   // X-axis title

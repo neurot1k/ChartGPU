@@ -310,3 +310,47 @@ describe('computeAdaptiveTimeXAxisTicks nice time steps', () => {
     expect(shortLabel.length).toBeGreaterThan(longLabel.length);
   });
 });
+
+describe('computeAdaptiveTimeXAxisTicks while panning', () => {
+  const HOUR = 3_600_000;
+  const span = 48 * HOUR;
+  const label = (v: number) => `${Math.round(v / HOUR) % 24}:00 day ${Math.floor(v / (24 * HOUR))}`;
+  const ticksAt = (start: number) =>
+    computeAdaptiveTimeXAxisTicks({
+      axisMin: start,
+      axisMax: start + span,
+      xScale: makeLinearScale(start, start + span),
+      plotClipLeft: -1,
+      plotClipRight: 1,
+      canvasCssWidth: 800,
+      visibleRangeMs: span,
+      measureCtx: mockMeasureCtxByLength(7),
+      fontSize: 12,
+      fontFamily: 'sans-serif',
+      tickFormatter: label,
+    }).tickValues;
+
+  it('keeps the same step and the same ticks as the window pans', () => {
+    const first = ticksAt(0);
+    const step = first[1]! - first[0]!;
+    expect(first.length).toBeGreaterThan(2);
+    for (let start = 0; start <= 12 * HOUR; start += HOUR / 4) {
+      const ticks = ticksAt(start);
+      expect(ticks[1]! - ticks[0]!).toBe(step);
+      // Every tick is on the same lattice as before the pan: none swapped for
+      // the ones between them when a tick scrolled off the left edge.
+      for (const t of ticks) expect(t % step).toBe(0);
+    }
+  });
+
+  it('keeps the same step for a round span a hair either side of it', () => {
+    // 24 h over 8 intervals is exactly 3 h; a view set by zoom percentages is
+    // off by float error, one way or the other, as it pans.
+    const day = 24 * HOUR;
+    const stepFor = (range: number) => {
+      const ticks = computeTicks(0, range, { measureCtx: null });
+      return ticks.tickValues[1]! - ticks.tickValues[0]!;
+    };
+    expect(stepFor(day * (1 + 1e-12))).toBe(stepFor(day * (1 - 1e-12)));
+  });
+});
