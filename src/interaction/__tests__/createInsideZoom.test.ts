@@ -373,6 +373,61 @@ describe('createInsideZoom - single-finger touch pan', () => {
   });
 });
 
+describe('createInsideZoom - touch swipes the page can scroll', () => {
+  let em: ReturnType<typeof createMockEventManager>;
+  let zs: ReturnType<typeof createMockZoomState>;
+
+  beforeEach(() => {
+    em = createMockEventManager();
+    zs = createMockZoomState({ start: 20, end: 80 });
+  });
+
+  it('lets the browser scroll up/down swipes and restores touch-action on disable', () => {
+    em.canvas.style.touchAction = 'auto';
+    const zoom = createInsideZoom(em, zs);
+    zoom.enable();
+    expect(em.canvas.style.touchAction).toBe('pan-y');
+    zoom.disable();
+    expect(em.canvas.style.touchAction).toBe('auto');
+    zoom.dispose();
+  });
+
+  it('does not pan on a mostly up/down swipe, even once it drifts sideways', () => {
+    const zoom = createInsideZoom(em, zs);
+    zoom.enable();
+    em.fireMouseMove(makePayload({ isInGrid: true, plotWidthCss: 720 }));
+
+    em.simulatePointerDown(makeTouchPointerEvent({ pointerId: 1, clientX: 400, clientY: 300 }));
+    em.simulatePointerMove(makeTouchPointerEvent({ pointerId: 1, clientX: 406, clientY: 330 }));
+    em.simulatePointerMove(makeTouchPointerEvent({ pointerId: 1, clientX: 480, clientY: 340 }));
+    expect(zs.panCalls).toHaveLength(0);
+
+    zoom.dispose();
+  });
+
+  it('waits out the slop, then pans by all of a sideways swipe', () => {
+    const zoom = createInsideZoom(em, zs);
+    zoom.enable();
+    em.fireMouseMove(makePayload({ isInGrid: true, plotWidthCss: 720 }));
+
+    em.simulatePointerDown(makeTouchPointerEvent({ pointerId: 1, clientX: 400, clientY: 300 }));
+    em.simulatePointerMove(makeTouchPointerEvent({ pointerId: 1, clientX: 405, clientY: 301 }));
+    expect(zs.panCalls).toHaveLength(0);
+
+    // 36px right in all: deltaPct = -(36 / 720) * 60 = -3
+    em.simulatePointerMove(makeTouchPointerEvent({ pointerId: 1, clientX: 436, clientY: 304 }));
+    expect(zs.panCalls).toHaveLength(1);
+    expect(zs.panCalls[0]).toBeCloseTo(-3, 5);
+
+    // Decided: later moves pan even when mostly vertical.
+    em.simulatePointerMove(makeTouchPointerEvent({ pointerId: 1, clientX: 472, clientY: 400 }));
+    expect(zs.panCalls).toHaveLength(2);
+    expect(zs.panCalls[1]).toBeCloseTo(-3, 5);
+
+    zoom.dispose();
+  });
+});
+
 // --- Task 3: Pinch-to-zoom -------------------------------------------
 
 describe('createInsideZoom - pinch-to-zoom', () => {
