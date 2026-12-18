@@ -57,13 +57,17 @@ const wheelDeltaToZoomFactor = (deltaCssPx: number): number => {
 
 const isMiddleButtonDrag = (e: PointerEvent): boolean => e.pointerType === 'mouse' && (e.buttons & 4) !== 0;
 
+/** CSS px a lone finger moves before its swipe counts as a pan or a scroll. */
+const TOUCH_SWIPE_SLOP_CSS_PX = 10;
+
 const isShiftLeftDrag = (e: PointerEvent): boolean => e.pointerType === 'mouse' && e.shiftKey && (e.buttons & 1) !== 0;
 
 /**
  * Internal “inside” zoom interaction:
  * - wheel zoom centered at cursor-x (only when inside grid)
  * - shift+left drag OR middle-mouse drag pans left/right (only when inside grid)
- * - single-finger touch drag pans left/right (only when inside grid)
+ * - single-finger touch drag pans left/right (only when inside grid); a mostly
+ *   up/down swipe is left to the browser, which scrolls the page
  * - two-finger pinch-to-zoom centered at finger midpoint (only when inside grid)
  */
 export function createInsideZoom(eventManager: EventManager, zoomState: ZoomState): InsideZoom {
@@ -79,9 +83,16 @@ export function createInsideZoom(eventManager: EventManager, zoomState: ZoomStat
   const activePointers = new Map<number, { x: number; y: number }>();
   let previousPinchDist = 0;
   let savedTouchAction = '';
+  /**
+   * What a lone finger's swipe is: undecided until it has moved
+   * {@link TOUCH_SWIPE_SLOP_CSS_PX}, then a pan if mostly sideways, or else a
+   * scroll, which is the browser's (`touch-action: pan-y`) and ignored here.
+   */
+  let swipe: 'undecided' | 'pan' | 'scroll' = 'undecided';
 
   const resetPinchState = (): void => {
     previousPinchDist = 0;
+    swipe = 'undecided';
   };
 
   const clearPan = (): void => {
@@ -206,7 +217,8 @@ export function createInsideZoom(eventManager: EventManager, zoomState: ZoomStat
     if (!enabled || disposed) return;
     if (e.pointerType !== 'touch') return;
 
-    // Prevent default to suppress browser scroll/zoom on touch.
+    // No compatibility mouse events. Whether the browser scrolls is up to the
+    // canvas's touch-action (pan-y: up/down swipes scroll the page).
     e.preventDefault();
 
     // Only start tracking if the pointer is inside the grid.
@@ -244,6 +256,16 @@ export function createInsideZoom(eventManager: EventManager, zoomState: ZoomStat
 
       const pt = clientToLayoutPoint(e, eventManager.canvas);
       if (!pt) return;
+      if (swipe === 'scroll') return;
+      if (swipe === 'undecided') {
+        // The stored point stays where the finger went down until the swipe
+        // is decided, so a pan starts with all of the finger's movement.
+        const dx = pt.x - prev.x;
+        const dy = pt.y - prev.y;
+        if (Math.hypot(dx, dy) < TOUCH_SWIPE_SLOP_CSS_PX) return;
+        swipe = Math.abs(dx) > Math.abs(dy) ? 'pan' : 'scroll';
+        if (swipe === 'scroll') return;
+      }
       const dxCss = pt.x - prev.x;
       activePointers.set(e.pointerId, pt);
 
@@ -342,7 +364,8 @@ export function createInsideZoom(eventManager: EventManager, zoomState: ZoomStat
     if (isTouchDevice) {
       const canvas = eventManager.canvas;
       savedTouchAction = canvas.style.touchAction;
-      canvas.style.touchAction = 'none';
+      // Zoom and pan are horizontal only, so up/down swipes stay the page's.
+      canvas.style.touchAction = 'pan-y';
       canvas.addEventListener('pointerdown', onTouchPointerDown, {
         passive: false,
       });
